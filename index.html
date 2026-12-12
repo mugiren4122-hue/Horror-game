@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<title>灯守の館</title>
+<meta name="claude:search" content="暗い館から脱出する一人称視点のホラーゲーム。歯車・鍵・ヒューズを集め、物音に反応する灯守から隠れて出口を目指す。かくれんぼ型の脱出ホラーで、スマホとキーボードに対応。">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<style>
+:root{--bg:#07090d;--ink:#cfd8d3;--lamp:#e6b450;--btn:#151b24;color-scheme:dark;box-sizing:border-box;padding:env(safe-area-inset-top,0) 0 env(safe-area-inset-bottom,0)}
+html,body{height:100%;margin:0}
+body{background:var(--bg);color:var(--ink);font-family:"Hiragino Mincho ProN","Yu Mincho",serif;display:flex;flex-direction:column;user-select:none;-webkit-user-select:none;touch-action:none;overflow:hidden}
+#hud{display:flex;justify-content:space-between;padding:8px 12px;font-size:14px}
+#view{flex:1;min-height:0;position:relative}
+canvas{width:100%;height:100%;image-rendering:pixelated;display:block}
+#msg{position:absolute;bottom:8px;width:100%;text-align:center;text-shadow:0 0 6px #000;font-size:15px}
+#pad{display:grid;grid-template-columns:repeat(3,1fr);gap:6px;padding:8px}
+button{background:var(--btn);color:var(--ink);border:1px solid #2b3545;border-radius:8px;padding:14px 0;font:inherit;font-size:16px;touch-action:none}
+button.on{border-color:var(--lamp);color:var(--lamp)}
+#title{position:absolute;inset:0;background:var(--bg);display:flex;flex-direction:column;justify-content:center;align-items:center;text-align:center;padding:16px;overflow:auto}
+h1{color:var(--lamp);font-size:40px;margin:0 0 12px}
+#title p{max-width:22em;line-height:1.8;margin:0 0 16px}
+#start{padding:12px 36px}
+</style>
+</head>
+<body>
+<div id="hud"><span id="inv"></span><span id="state"></span></div>
+<div id="view"><canvas id="c" width="240" height="180"></canvas><div id="msg"></div>
+<div id="title"><h1 id="h">灯守の館</h1><p id="p">歯車・鍵・ヒューズを集めて出口の扉を開けてください。灯守は足音を聞きつけます。「忍び足」で静かに歩き、クローゼットに隠れましょう。<br>PC：矢印/WASD、E＝調べる、Shift＝忍び足</p><button id="start">始める</button></div></div>
+<div id="pad"><button data-k="l">↺ 左</button><button data-k="f">▲ 前</button><button data-k="r">右 ↻</button><button id="sneak">忍び足</button><button data-k="b">▼ 後</button><button id="act">調べる</button></div>
+<script>
+const M=["#################","#...C#.....#...C#","#.##.#.###.#.##.#","#.#.........C.#.#","#.#.##.#.##.#.#.#","#......#........#","###.##.###.##.###","#C..#.......#..E#","#.#.#.##.##.#.#.#","#.#......C....#.#","#.####.#.#.####.#","#......#...#...C#","#################"];
+const $=i=>document.getElementById(i),cv=$('c'),g=cv.getContext('2d'),W=240,H=180;
+const at=(x,y)=>(M[y|0]||'')[x|0]||'#',open=(x,y)=>at(x,y)=='.';
+let P,E,items,keys={},sneak=false,hidden=false,run=false,last=0,msgT=0,beat=0,stepT=0,ac;
+function dist(sx,sy){const d={},q=[[sx|0,sy|0]];d[q[0]]=0;for(const[x,y]of q)for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const n=[x+a,y+b];if(open(...n)&&d[n]==null){d[n]=d[[x,y]]+1;q.push(n)}}return d}
+function say(t){$('msg').textContent=t;msgT=3}
+function tone(f,len,vol,type='sine'){if(!ac)return;const o=ac.createOscillator(),v=ac.createGain(),t=ac.currentTime;o.type=type;o.frequency.value=f;v.gain.setValueAtTime(vol,t);v.gain.exponentialRampToValueAtTime(.001,t+len);o.connect(v).connect(ac.destination);o.start();o.stop(t+len)}
+const cells=()=>Object.keys(dist(1.5,1.5)).map(k=>k.split(',').map(n=>+n+.5));
+function pick(list){return list[Math.random()*list.length|0]}
+function reset(){
+P={x:1.5,y:1.5,a:0};E={x:13.5,y:11.5,path:null,goal:null,chase:false,wait:4};hidden=false;keys={};
+const d=dist(1.5,1.5);let far=cells().filter(c=>d[[c[0]|0,c[1]|0]]>7);
+items=['歯車','鍵','ヒューズ'].map(n=>{const c=pick(far);far=far.filter(o=>Math.hypot(o[0]-c[0],o[1]-c[1])>4);return{n,x:c[0],y:c[1],got:false}});
+hud();say('どこかで灯りが揺れている…');run=true}
+function hud(){$('inv').textContent=items.map(i=>(i.got?'■':'□')+i.n).join(' ')}
+function end(t,s){run=false;$('h').textContent=t;$('p').textContent=s;$('start').textContent='もう一度';$('title').style.display='flex'}
+function act(){
+if(!run)return;
+if(hidden){hidden=false;say('外に出た');return}
+const x=P.x+Math.cos(P.a)*.8,y=P.y+Math.sin(P.a)*.8,c=at(x,y);
+if(c=='C'){hidden=true;if(E.chase&&Math.hypot(E.x-P.x,E.y-P.y)<3&&see())return end('見つかった','隠れるところを見られていました。');E.chase=false;say('息をひそめる…（もう一度で出る）')}
+else if(c=='E'){if(items.every(i=>i.got))end('脱出成功','夜明けの空気が肌に触れた。あなたは館から逃げ切った。');else say('扉は動かない。部品が足りない')}
+else say('何もない')}
+function see(){const dx=P.x-E.x,dy=P.y-E.y,n=Math.hypot(dx,dy)*8|0;for(let i=1;i<n;i++)if(!open(E.x+dx*i/n,E.y+dy*i/n))return false;return n<56}
+function move(x,y){const r=.2;if(open(x+Math.sign(x-P.x)*r,P.y))P.x=x;if(open(P.x,y+Math.sign(y-P.y)*r))P.y=y}
+function update(dt){
+P.a+=((keys.r?1:0)-(keys.l?1:0))*2.2*dt;
+const m=hidden?0:(keys.f?1:0)-(keys.b?1:0),sp=(sneak?.9:2)*m*dt;
+if(m){move(P.x+Math.cos(P.a)*sp,P.y+Math.sin(P.a)*sp);if(!sneak&&Math.hypot(E.x-P.x,E.y-P.y)<7&&!E.chase){E.goal=[P.x,P.y]}
+stepT-=dt;if(stepT<0){stepT=sneak?.7:.35;tone(70,.08,sneak?.02:.12,'triangle')}}
+for(const i of items)if(!i.got&&Math.hypot(i.x-P.x,i.y-P.y)<.5){i.got=true;hud();tone(880,.3,.1);say(i.n+'を手に入れた');E.goal=[i.x,i.y]}
+const d=Math.hypot(E.x-P.x,E.y-P.y);
+if(!hidden&&see()){if(!E.chase){tone(110,1,.25,'sawtooth');say('見つかった！逃げて隠れろ')}E.chase=true;E.goal=[P.x,P.y]}
+if(E.wait>0)E.wait-=dt;else{
+if(!E.goal)E.goal=pick(cells());
+const gx=E.goal[0]|0,gy=E.goal[1]|0,dm=dist(gx,gy),cx=E.x|0,cy=E.y|0;
+if(!E.path){let best=[cx,cy];for(const[a,b]of[[1,0],[-1,0],[0,1],[0,-1]]){const k=[cx+a,cy+b];if(dm[k]!=null&&dm[k]<dm[best])best=k}E.path=[best[0]+.5,best[1]+.5]}
+const dx=E.path[0]-E.x,dy=E.path[1]-E.y,l=Math.hypot(dx,dy),s=(E.chase?1.65:1)*dt;
+if(l<=s){E.x=E.path[0];E.y=E.path[1];E.path=null;if((E.x|0)==gx&&(E.y|0)==gy){E.goal=null;E.chase=false;E.wait=1}}else{E.x+=dx/l*s;E.y+=dy/l*s}}
+if(!hidden&&d<.6)end('捕まった','灯りが目の前で大きく燃え上がった。');
+beat-=dt;if(beat<0){beat=Math.max(.35,d/7);if(d<8){tone(55,.15,.3);setTimeout(()=>tone(48,.15,.2),130)}}
+$('state').textContent=hidden?'隠れている':E.chase?'追われている':d<4?'近くにいる':'';
+if((msgT-=dt)<0)$('msg').textContent=''}
+function draw(){
+g.fillStyle='#07090d';g.fillRect(0,0,W,H/2);g.fillStyle='#120e0c';g.fillRect(0,H/2,W,H/2);
+const z=[],fl=1-Math.random()*.06;
+for(let i=0;i<W;i++){const off=Math.atan((i/W-.5)*1.15),a=P.a+off,cs=Math.cos(a),sn=Math.sin(a);let d=0,x,y,c='.';while(c=='.'&&d<14){d+=.02;x=P.x+cs*d;y=P.y+sn*d;c=at(x,y)}
+const pd=d*Math.cos(off),h=H/pd;z[i]=pd;const fx=x-(x|0),fy=y-(y|0),u=Math.abs(fx-.5)>Math.abs(fy-.5)?fy:fx;
+let col=c=='C'?[110,70,40]:c=='E'?[60,130,90]:[90,96,110];let k=Math.max(0,1-pd/8)*fl;if(u<.05||u>.95||(c=='C'&&Math.abs(u-.5)<.03))k*=.45;
+g.fillStyle=`rgb(${col.map(v=>v*k|0)})`;g.fillRect(i,(H-h)/2,1,h)}
+const spr=items.filter(i=>!i.got).map(i=>({...i,e:false})).concat({x:E.x,y:E.y,e:true});
+spr.sort((a,b)=>Math.hypot(b.x-P.x,b.y-P.y)-Math.hypot(a.x-P.x,a.y-P.y));
+for(const s of spr){const dx=s.x-P.x,dy=s.y-P.y,fw=dx*Math.cos(P.a)+dy*Math.sin(P.a),sd=dy*Math.cos(P.a)-dx*Math.sin(P.a);if(fw<.2)continue;
+const sx=W/2+sd/fw/1.15*W,h=H/fw,w=h*(s.e?.45:.2);
+for(let i=Math.max(0,sx-w/2|0);i<Math.min(W,sx+w/2);i++){if(z[i]<fw)continue;const u=(i-sx)/w*2;
+if(s.e){const top=H/2-h*.42;g.fillStyle='#010102';g.fillRect(i,top+h*(.25+u*u*.2),1,h*(.67-u*u*.2));if(Math.abs(u)<.5){g.fillStyle=E.chase?'#ff5a36':'#e6b450';g.fillRect(i,top+h*u*u*.15,1,h*(.22-u*u*.3))}}
+else{g.fillStyle='#e6e0b0';g.fillRect(i,H/2+h*.25+u*u*h*.06,1,h*.14*(1-u*u))}}}
+if(hidden){g.fillStyle='#000';for(let y=0;y<H;y+=24)g.fillRect(0,y,W,19)}}
+function loop(t){const dt=Math.min(.05,(t-last)/1000);last=t;if(run){update(dt);draw()}requestAnimationFrame(loop)}
+$('start').onclick=()=>{try{ac=ac||new AudioContext();ac.resume()}catch(e){}$('title').style.display='none';reset()};
+const tog=()=>{sneak=!sneak;$('sneak').classList.toggle('on',sneak)};
+$('sneak').onclick=tog;$('act').onclick=act;
+document.querySelectorAll('[data-k]').forEach(b=>{b.onpointerdown=e=>{keys[b.dataset.k]=true;b.setPointerCapture(e.pointerId)};b.onpointerup=b.onpointercancel=()=>keys[b.dataset.k]=false});
+const map={ArrowUp:'f',KeyW:'f',ArrowDown:'b',KeyS:'b',ArrowLeft:'l',KeyA:'l',ArrowRight:'r',KeyD:'r'};
+onkeydown=e=>{if(map[e.code]){keys[map[e.code]]=true;e.preventDefault()}if(!e.repeat){if(e.code=='KeyE')act();if(e.key=='Shift')tog()}};
+onkeyup=e=>{if(map[e.code])keys[map[e.code]]=false};
+items=[];requestAnimationFrame(loop);
+</script>
+</body>
+</html>
